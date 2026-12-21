@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 from threading import Thread
 from tkinter import filedialog, ttk
@@ -39,6 +40,7 @@ from tkinterdnd2 import TkinterDnD
 
 from kaito.version import __version__
 
+from kaito.app_log import log
 from kaito.archive.service import ArchiveService
 from kaito.context_menu import _get_exe_path as _shared_get_exe_path
 from kaito.domain.errors import (
@@ -48,6 +50,7 @@ from kaito.domain.errors import (
 )
 from kaito.domain.models import SafetyLimits
 from kaito.i18n import set_language, tr
+from kaito.issue_report import ReportContext
 from kaito.settings import SettingsManager
 from kaito.unzip import (
     ZipEntry,
@@ -58,6 +61,7 @@ from kaito.unzip import (
 from kaito.worker import ExtractResult, ExtractWorker
 
 from kaito.gui import theme
+from kaito.gui.issue_report_dialog import IssueReportDialog
 from kaito.gui.settings_dialog import SettingsDialog
 
 _TEXT_EXTENSIONS = {
@@ -112,6 +116,7 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._compress_no_dialog = False
         self._extracted_dests: list[Path] = []
         self._worker: ExtractWorker | None = None
+        self._report_context: ReportContext | None = None
 
         # 設定を先に読み込み、言語に合わせてUIを構築する
         self._settings = SettingsManager()
@@ -560,6 +565,19 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._extract_btn.configure(state="disabled")
         self._extract_btn.grid(row=2, column=5, padx=(4, 16), pady=(2, 12), sticky="e")
 
+        # エラー時だけ表示する不具合報告ボタン
+        self._report_btn = theme.secondary_button(
+            bottom_frame,
+            tr("report.button"),
+            self._on_report_issue,
+            is_dark=is_dark,
+            width=170,
+            height=28,
+            font_size=11,
+        )
+        self._report_btn.grid(row=1, column=5, padx=(4, 16), pady=(6, 2), sticky="e")
+        self._report_btn.grid_remove()
+
         # 初期状態: 圧縮表示、解凍非表示
         self._extract_btn.grid_remove()
 
@@ -668,6 +686,48 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 text_color=theme.pick(colors[kind], self._resolve_mode())
             )
 
+    def _show_error(
+        self,
+        text: str,
+        *,
+        operation: str = "",
+        archive_path: Path | None = None,
+        traceback_text: str = "",
+    ) -> None:
+        """Show an error and offer the GitHub issue report button."""
+        self._set_status(text, kind="error")
+        archive = archive_path if archive_path is not None else self._zip_path
+        self._report_context = ReportContext(
+            error_message=text,
+            operation=operation,
+            archive_path=str(archive) if archive is not None else "",
+            archive_format=archive.suffix.lower() if archive is not None else "",
+            traceback_text=traceback_text,
+        )
+        log(f"{operation or tr('report.op_app')}: {text}")
+        button = getattr(self, "_report_btn", None)
+        if button is not None:
+            button.grid()
+
+    def _on_report_issue(self) -> None:
+        """Open the issue draft dialog for the last error."""
+        if self._report_context is None:
+            return
+        IssueReportDialog(
+            parent=self,
+            context=self._report_context,
+            settings=self._settings,
+        )
+
+    def report_callback_exception(self, exc, val, tb) -> None:  # type: ignore[no-untyped-def]
+        """Show unexpected Tk callback errors with the report button."""
+        details = "".join(traceback.format_exception(exc, val, tb))
+        self._show_error(
+            tr("report.error_unexpected").format(e=val),
+            operation=tr("report.op_app"),
+            traceback_text=details,
+        )
+
     def _on_theme_changed(self, mode: str) -> None:
         ctk.set_appearance_mode(mode)
         self._apply_tree_style()
@@ -700,6 +760,9 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._compress_btn.configure(text=tr("app.compress"))
         self._extract_btn.configure(text=tr("app.extract"))
         self._cancel_btn.configure(text=tr("app.cancel"))
+        report_btn = getattr(self, "_report_btn", None)
+        if report_btn is not None:
+            report_btn.configure(text=tr("report.button"))
         self._refresh_recent_menu()
 
     def _on_open_settings(self) -> None:
@@ -828,7 +891,11 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
                     return
                 self._settings.set_password(str(path), password)
             except (BadZipFile, OSError, RuntimeError, ExtractionFailedError) as e:
-                self._set_status(tr("msg.error_open").format(e=e), kind="error")
+                self._show_error(
+                    tr("msg.error_open").format(e=e),
+                    operation=tr("report.op_open"),
+                    archive_path=path,
+                )
                 self._entries = []
                 self._refresh_tree()
                 self._show_drop_zone()
@@ -836,7 +903,11 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 return
         else:
             # 3回試行してもパスワードで開けなかった
-            self._set_status(tr("msg.error_open").format(e="password"), kind="error")
+            self._show_error(
+                tr("msg.error_open").format(e="password"),
+                operation=tr("report.op_open"),
+                archive_path=path,
+            )
             self._entries = []
             self._refresh_tree()
             self._show_drop_zone()
@@ -1130,8 +1201,11 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
             first_error = result.errors[0]
             summary = tr("msg.error_summary").format(n=result.error_count)
             detail = f"{first_error.archive_name}: {first_error.message}"
-            self._set_status(
-                tr("msg.error_prefix").format(msg=f"{summary} - {detail}"), kind="error"
+            error_path = self._zip_path
+            self._show_error(
+                tr("msg.error_prefix").format(msg=f"{summary} - {detail}"),
+                operation=tr("report.op_extract"),
+                archive_path=error_path,
             )
             self._progress.set(1)
             self._progress.grid_remove()
@@ -1235,7 +1309,13 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
         # 自己包含チェック（出力先が圧縮対象に含まれていないか）
         error = ArchiveService.check_self_contained(self._compress_sources, output)
         if error:
-            self._set_status(tr("msg.error_prefix").format(msg=error), kind="error")
+            self._show_error(
+                tr("msg.error_prefix").format(msg=error),
+                operation=tr("report.op_compress"),
+                archive_path=self._compress_sources[0]
+                if self._compress_sources
+                else output,
+            )
             return
 
         self._compressing = True
@@ -1297,7 +1377,13 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _on_compress_error(self, msg: str) -> None:
         self._compressing = False
-        self._set_status(tr("msg.error_prefix").format(msg=msg), kind="error")
+        self._show_error(
+            tr("msg.error_prefix").format(msg=msg),
+            operation=tr("report.op_compress"),
+            archive_path=self._compress_sources[0]
+            if self._compress_sources
+            else self._zip_path,
+        )
         self._progress.set(0)
         self._progress.grid_remove()
         if self._compress_no_dialog:
