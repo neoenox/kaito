@@ -15,6 +15,7 @@ import traceback
 from pathlib import Path
 from threading import Thread
 from tkinter import filedialog, ttk
+from typing import Any
 from zipfile import BadZipFile
 
 try:
@@ -595,7 +596,7 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
             self._icon_file = None
 
     def _apply_tree_style(self) -> None:
-        """外観モードに合わせてファイル一覧(Treeview)の色を設定"""
+        """外観モードに合わせてファイル一覧(Treeview)の色を設定する"""
         is_dark = self._resolve_mode()
         self._ensure_icons(is_dark)
         style = ttk.Style()
@@ -686,6 +687,15 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
                 text_color=theme.pick(colors[kind], self._resolve_mode())
             )
 
+    def _instance_attr(self, name: str) -> Any:
+        """Read an instance attribute without tkinter's __getattr__ fallback.
+
+        Tk delegates unknown attributes to its Tcl interpreter, so a plain
+        getattr on a widget whose interpreter is not ready yet recurses until
+        RecursionError. The instance dictionary is always safe to read.
+        """
+        return vars(self).get(name)
+
     def _show_error(
         self,
         text: str,
@@ -695,8 +705,12 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
         traceback_text: str = "",
     ) -> None:
         """Show an error and offer the GitHub issue report button."""
-        self._set_status(text, kind="error")
-        archive = archive_path if archive_path is not None else self._zip_path
+        text = str(text)
+        archive = (
+            archive_path
+            if archive_path is not None
+            else self._instance_attr("_zip_path")
+        )
         self._report_context = ReportContext(
             error_message=text,
             operation=operation,
@@ -704,29 +718,42 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
             archive_format=archive.suffix.lower() if archive is not None else "",
             traceback_text=traceback_text,
         )
+        if self._instance_attr("_status_var") is not None:
+            self._set_status(text, kind="error")
         log(f"{operation or tr('report.op_app')}: {text}")
-        button = getattr(self, "_report_btn", None)
+        button = self._instance_attr("_report_btn")
         if button is not None:
             button.grid()
 
     def _on_report_issue(self) -> None:
         """Open the issue draft dialog for the last error."""
-        if self._report_context is None:
+        context = self._instance_attr("_report_context")
+        if context is None:
             return
         IssueReportDialog(
             parent=self,
-            context=self._report_context,
+            context=context,
             settings=self._settings,
         )
 
     def report_callback_exception(self, exc, val, tb) -> None:  # type: ignore[no-untyped-def]
         """Show unexpected Tk callback errors with the report button."""
         details = "".join(traceback.format_exception(exc, val, tb))
-        self._show_error(
-            tr("report.error_unexpected").format(e=val),
-            operation=tr("report.op_app"),
-            traceback_text=details,
-        )
+        if self._instance_attr("_handling_callback_error"):
+            # A second failure while reporting the first one: never recurse.
+            print(details, file=sys.stderr)
+            return
+        self._handling_callback_error = True
+        try:
+            self._show_error(
+                tr("report.error_unexpected").format(e=val),
+                operation=tr("report.op_app"),
+                traceback_text=details,
+            )
+        except Exception:  # pragma: no cover - last-resort safety net
+            print(details, file=sys.stderr)
+        finally:
+            self._handling_callback_error = False
 
     def _on_theme_changed(self, mode: str) -> None:
         ctk.set_appearance_mode(mode)
@@ -760,7 +787,7 @@ class UnzipApp(ctk.CTk, TkinterDnD.DnDWrapper):
         self._compress_btn.configure(text=tr("app.compress"))
         self._extract_btn.configure(text=tr("app.extract"))
         self._cancel_btn.configure(text=tr("app.cancel"))
-        report_btn = getattr(self, "_report_btn", None)
+        report_btn = self._instance_attr("_report_btn")
         if report_btn is not None:
             report_btn.configure(text=tr("report.button"))
         self._refresh_recent_menu()
