@@ -39,7 +39,7 @@ class SettingsDialog(ctk.CTkToplevel):
         self._on_language_changed = on_language_changed
 
         self.title(tr("settings.title"))
-        self.geometry("440x560")
+        self.geometry("440x660")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
@@ -198,9 +198,34 @@ class SettingsDialog(ctk.CTkToplevel):
             preview_frame, textvariable=self._preview_pixels_var, width=120
         ).grid(row=2, column=1, padx=(4, 14), pady=(0, 10), sticky="e")
 
+        # --- GitHub トークン（issue 作成をアプリから行う場合だけ）---
+        github_frame = ctk.CTkFrame(self, corner_radius=12)
+        github_frame.grid(row=7, column=0, padx=24, pady=4, sticky="ew")
+        github_frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(
+            github_frame, text=tr("settings.github_token"), font=theme.font(13)
+        ).grid(row=0, column=0, padx=(14, 4), pady=(8, 2), sticky="w")
+        self._github_token_var = ctk.StringVar(
+            value=str(self._settings.get("github_token", ""))
+        )
+        ctk.CTkEntry(
+            github_frame,
+            textvariable=self._github_token_var,
+            show="*",
+            width=200,
+        ).grid(row=0, column=1, padx=(4, 14), pady=(8, 2), sticky="ew")
+        ctk.CTkLabel(
+            github_frame,
+            text=tr("settings.github_token_hint"),
+            text_color=theme.SUBTEXT,
+            anchor="w",
+            justify="left",
+            wraplength=380,
+        ).grid(row=1, column=0, columnspan=2, padx=14, pady=(0, 8), sticky="w")
+
         # --- ボタン ---
         btn_frame = ctk.CTkFrame(self, fg_color="transparent")
-        btn_frame.grid(row=7, column=0, padx=24, pady=(12, 20), sticky="e")
+        btn_frame.grid(row=8, column=0, padx=24, pady=(12, 20), sticky="e")
         btn_frame.grid_columnconfigure((0, 1), weight=0)
 
         ctk.CTkButton(
@@ -230,17 +255,19 @@ class SettingsDialog(ctk.CTkToplevel):
         """設定を保存して閉じる"""
         theme_mode = self._theme_var.get()
         lang_code = self._lang_code(self._lang_var.get())
-        self._settings.set_many(
-            {
-                "theme": theme_mode,
-                "language": lang_code,
-                "dest_mode": self._dest_mode_value(),
-                "fixed_dest": self._fixed_dest_var.get(),
-                "compression_level": self._compression_level(),
-                "preview_max_size": self._preview_size_bytes(),
-                "preview_max_image_pixels": self._preview_pixels(),
-            }
-        )
+        updates: dict[str, object] = {
+            "theme": theme_mode,
+            "language": lang_code,
+            "dest_mode": self._dest_mode_value(),
+            "fixed_dest": self._fixed_dest_var.get(),
+            "compression_level": self._compression_level(),
+            "preview_max_size": self._preview_size_bytes(),
+            "preview_max_image_pixels": self._preview_pixels(),
+        }
+        token_var = getattr(self, "_github_token_var", None)
+        if token_var is not None:
+            updates["github_token"] = token_var.get().strip()
+        self._settings.set_many(updates)
 
         if self._on_theme_changed is not None:
             self._on_theme_changed(theme_mode)
