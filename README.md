@@ -25,6 +25,7 @@ Windows 10/11向けのZIP・RAR・7zアーカイブ閲覧／検査／展開／�
 - 原子的なZIP／7z作成
 - 処理中のキャンセルと7-Zip子プロセスの終了
 - 個人パスとパスワードを除外した診断レポートのコピー
+- エラー内容からGitHub issueの下書きを作成し、ブラウザまたは設定したトークンで報告
 - 7-Zip 26.02の同梱とSHA-256整合性検証
 
 ## 対応形式
@@ -54,7 +55,7 @@ RARは展開専用です。`.rar`を出力先として指定しても、ZIPへ�
 uv lock --check
 uv sync --frozen
 uv run pyinstaller --clean --noconfirm build.spec
-& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\kaito.iss
+& "$([Environment]::GetFolderPath('ProgramFilesX86'))\Inno Setup 6\ISCC.exe" installer\kaito.iss
 ```
 
 生成物は`dist/kaito.exe`と`dist/kaito-installer-*.exe`です。インストーラーは現在のユーザーだけにインストールし、管理者権限を必須としません。
@@ -94,7 +95,7 @@ uv run pyinstaller --clean --noconfirm build.spec
 .\dist\kaito.exe --archive-smoke --json
 
 # Inno Setup 6インストーラー
-& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\kaito.iss
+& "$([Environment]::GetFolderPath('ProgramFilesX86'))\Inno Setup 6\ISCC.exe" installer\kaito.iss
 ```
 
 ## 診断CLI
@@ -116,6 +117,16 @@ kaito.exe --diagnostics
 `--backend-info --json`は、バックエンドの取得元、実行パス、バージョン、SHA-256、整合性判定を機械可読形式で出力します。
 
 `--diagnostics`はOS、kaito、Python、7-Zip、安全上限だけを出力し、アーカイブの完全パス、エントリ名、パスワードは含めません。
+
+## 不具合の報告
+
+エラーが表示されると、ステータス行の横に「GitHub に不具合を報告」ボタンが出ます。ボタンを押すと、エラーメッセージ、スタックトレース、アプリ・OS・Pythonのバージョン、関係する操作、ログの末尾を含む下書きが開きます。ホームフォルダーなどの個人パスは既定で伏せます（チェックボックスで切り替えできます）。
+
+1. ひとことコメントを足します（任意）。
+2. 下書きを確認し、「GitHub で開く」でブラウザのissue作成画面を開きます。
+3. ブラウザを開けない場合は「クリップボードにコピー」を使います。
+
+設定画面でGitHubのPersonal Access Token（`issues: write`権限）を登録すると、「アプリから作成」で直接issueを作成できます。トークンはissue本文、ログ、画面には表示しません。登録しない場合、トークンは不要です。同じエラーを24時間以内に報告しているときは、重複の注意を表示します。
 
 ## Windows GUI受け入れ
 
