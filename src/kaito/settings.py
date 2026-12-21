@@ -31,6 +31,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "safety_max_path_length": SafetyLimits.max_path_length,
     "preview_max_size": SafetyLimits.preview_max_size,
     "preview_max_image_pixels": SafetyLimits.preview_max_image_pixels,
+    "github_token": "",
+    "last_issue_report": {},
 }
 
 MAX_RECENT_FILES = 10
@@ -140,6 +142,19 @@ def _validate_settings(data: object) -> dict[str, Any]:
         data.get("preview_max_image_pixels"),
         SafetyLimits.preview_max_image_pixels,
         maximum=268_435_456,
+    )
+
+    # GitHubトークンはissue作成にだけ使う。ログやissue本文へは出さない。
+    token = data.get("github_token")
+    defaults["github_token"] = token.strip()[:255] if isinstance(token, str) else ""
+
+    previous = data.get("last_issue_report")
+    signature = previous.get("signature") if isinstance(previous, dict) else None
+    reported_at = previous.get("at") if isinstance(previous, dict) else None
+    defaults["last_issue_report"] = (
+        {"signature": signature[:64], "at": reported_at[:64]}
+        if isinstance(signature, str) and isinstance(reported_at, str)
+        else {}
     )
     return defaults
 

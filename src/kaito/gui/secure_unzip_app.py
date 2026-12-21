@@ -125,7 +125,13 @@ class SecureCompressionUnzipApp(UnzipApp):
         """Start compression after the existing self-containment safety check."""
         error = ArchiveService.check_self_contained(self._compress_sources, output)
         if error:
-            self._set_status(tr("msg.error_prefix").format(msg=error), kind="error")
+            self._show_error(
+                tr("msg.error_prefix").format(msg=error),
+                operation=tr("report.op_compress"),
+                archive_path=self._compress_sources[0]
+                if self._compress_sources
+                else output,
+            )
             return
 
         self._compressing = True
